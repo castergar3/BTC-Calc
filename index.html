@@ -10,7 +10,6 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icon-192.png" />
   <script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: 'Courier New', monospace; background: #0a0a0a; color: #e8e0cc; min-height: 100vh; }
@@ -134,7 +133,7 @@
       <span style="font-size:11px;color:#a89060;letter-spacing:0.15em;text-transform:uppercase;" id="sales-title"></span>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <span style="font-size:13px;font-weight:bold;" id="sales-pnl-total"></span>
-        <button class="btn-export" onclick="exportExcel()">⬇ Exportar Excel</button>
+        <button class="btn-export" onclick="exportExcel()">⬇ Exportar CSV</button>
       </div>
     </div>
     <!-- Selección para exportar -->
@@ -298,147 +297,122 @@ function renderHint() {
   } else { hint.classList.add('hidden'); }
 }
 
-// ── Export a Excel ────────────────────────────────────────────────────────────
+// ── Exportar CSV ──────────────────────────────────────────────────────────────
 function exportExcel() {
   const checked = [...document.querySelectorAll('.chk-sale:checked')];
   if (checked.length===0) { alert('Selecciona al menos un grupo para exportar.'); return; }
 
-  const wb = XLSX.utils.book_new();
+  const SEP = ';';
+  // Eliminar caracteres no ASCII para maxima compatibilidad
+  const clean = s => String(s)
+    .replace(/á/g,'a').replace(/é/g,'e').replace(/í/g,'i').replace(/ó/g,'o').replace(/ú/g,'u')
+    .replace(/Á/g,'A').replace(/É/g,'E').replace(/Í/g,'I').replace(/Ó/g,'O').replace(/Ú/g,'U')
+    .replace(/ñ/g,'n').replace(/Ñ/g,'N').replace(/ü/g,'u').replace(/Ü/g,'U')
+    .replace(/[^\x20-\x7E]/g, '');
+  const q   = v => '"'+clean(v).replace(/"/g,'""')+'"';
+  const num = v => parseFloat(v).toFixed(2);
+  const btc = v => parseFloat(v).toFixed(8);
+  const rows = [];
 
-  // Colores (ARGB sin #)
-  const HDR_BG  = 'FF1A1810';
-  const HDR_FG  = 'FFB89860';
-  const BUY_FG  = 'FFF7931A';
-  const GRN_FG  = 'FF4CAF7A';
-  const RED_FG  = 'FFE05050';
-  const GLD_FG  = 'FFC47A40';
-  const DEF_FG  = 'FFD8D0B8';
-  const BG1     = 'FF0E0D08';
-  const BG2     = 'FF0A0908';
+  rows.push([q('BTC - CALCULADORA DE INVERSION'), q(new Date().toLocaleDateString('es-ES'))].join(SEP));
+  rows.push('');
 
-  const cellStyle = (bold, fgColor, bgColor, numFmt) => ({
-    font:  { name:'Arial', bold:!!bold, color:{rgb:fgColor||DEF_FG} },
-    fill:  { fgColor:{rgb:bgColor||BG1}, patternType:'solid' },
-    alignment: { vertical:'center' },
-    numFmt: numFmt||'@'
-  });
-
-  const usdFmt = '"$"#,##0.00';
-  const pctFmt = '0.00"%"';
-  const btcFmt = '0.00000000';
-
-  checked.forEach(chk => {
-    const sid = parseInt(chk.dataset.id);
-    const s   = sales.find(x=>x.id===sid);
+  checked.forEach((chk, idx) => {
+    const s = sales.find(x=>x.id===parseInt(chk.dataset.id));
     if (!s) return;
-
-    // Nombre hoja: fecha + precio venta (max 31 chars)
-    const sheetName = ('Venta '+s.date+' @'+Math.round(s.sellPrice)).slice(0,31);
-    const ws = {};
-    const range = {s:{r:0,c:0}, e:{r:0,c:0}};
-    let r = 0;
-
-    const setCell = (row,col,v,style) => {
-      const addr = XLSX.utils.encode_cell({r:row,c:col});
-      ws[addr] = { v, s:style };
-      if (row>range.e.r) range.e.r=row;
-      if (col>range.e.c) range.e.c=col;
-    };
-
-    // ── Encabezado venta ──────────────────────────────────────────────
-    const sTitle = ['RESUMEN DE VENTA','','','','','',''];
-    sTitle.forEach((v,c)=> setCell(r,c,v, cellStyle(true,HDR_FG,HDR_BG)));
-    r++;
-
-    const sHdr = ['Fecha Venta','BTC Vendido','P. Medio Compra','Precio Venta','Coste Base','Ingresos Netos','Ganancia','Rentabilidad'];
-    sHdr.forEach((v,c)=> setCell(r,c,v, cellStyle(true,HDR_FG,HDR_BG)));
-    r++;
-
-    const pnlColor = s.pnl>=0 ? GRN_FG : RED_FG;
-    const sRow = [s.date, s.btc, s.avgBuyPrice, s.sellPrice, s.costBasis, s.net, s.pnl, s.pnlPct/100];
-    const sFmt = ['@', btcFmt, usdFmt, usdFmt, usdFmt, usdFmt, usdFmt, '0.00%'];
-    const sFg  = [DEF_FG, BUY_FG, DEF_FG, DEF_FG, DEF_FG, DEF_FG, pnlColor, pnlColor];
-    sRow.forEach((v,c)=> setCell(r,c,v, cellStyle(c>=6,sFg[c],BG2,sFmt[c])));
-    r+=2;
-
-    // ── Encabezado compras ─────────────────────────────────────────────
     const lp = s.linkedPurchases || [];
-    if (lp.length>0) {
-      const cTitle = ['COMPRAS VINCULADAS','','','','',''];
-      cTitle.forEach((v,c)=> setCell(r,c,v, cellStyle(true,HDR_FG,HDR_BG)));
-      r++;
 
-      const cHdr = ['Fecha Compra','Dólares Invertidos','Precio Compra','BTC Obtenidos','Comisión Compra','Coste Total'];
-      cHdr.forEach((v,c)=> setCell(r,c,v, cellStyle(true,HDR_FG,HDR_BG)));
-      r++;
+    rows.push(q('--- GRUPO '+(idx+1)+' ---'));
+    rows.push('');
 
-      lp.forEach((p,i) => {
-        const bg = i%2===0?BG1:BG2;
-        const row = [p.date, p.usd, p.price, p.btc, p.buyFee, p.totalCost];
-        const fmt2= ['@',    usdFmt, usdFmt, btcFmt, usdFmt,   usdFmt];
-        const fg2 = [DEF_FG, DEF_FG, DEF_FG, BUY_FG, GLD_FG,  DEF_FG];
-        row.forEach((v,c)=> setCell(r,c,v, cellStyle(false,fg2[c],bg,fmt2[c])));
-        r++;
+    rows.push([q('RESUMEN DE VENTA'),'','','','','','',''].join(SEP));
+    rows.push([
+      q('Fecha Venta'), q('BTC Vendido'), q('Precio Medio Compra'), q('Precio Venta'),
+      q('Coste Base'), q('Ingresos Netos'), q('Ganancia'), q('Rentabilidad %')
+    ].join(SEP));
+    rows.push([
+      q(s.date), btc(s.btc), num(s.avgBuyPrice), num(s.sellPrice),
+      num(s.costBasis), num(s.net), num(s.pnl), num(s.pnlPct)
+    ].join(SEP));
+    rows.push('');
+
+    if (lp.length > 0) {
+      rows.push([q('COMPRAS VINCULADAS'),'','','','',''].join(SEP));
+      rows.push([
+        q('Fecha Compra'), q('Dolares Invertidos'), q('Precio Compra'),
+        q('BTC Obtenidos'), q('Comision Compra'), q('Coste Total')
+      ].join(SEP));
+      lp.forEach(p => {
+        rows.push([
+          q(p.date), num(p.usd), num(p.price),
+          btc(p.btc), num(p.buyFee), num(p.totalCost)
+        ].join(SEP));
       });
-
-      // Totales compras
-      r++;
-      const totRow = ['TOTALES',
-        lp.reduce((s,p)=>s+p.usd,0), '',
-        lp.reduce((s,p)=>s+p.btc,0),
-        lp.reduce((s,p)=>s+p.buyFee,0),
-        lp.reduce((s,p)=>s+p.totalCost,0)];
-      const totFmt = ['@',usdFmt,'',btcFmt,usdFmt,usdFmt];
-      const totFg  = [HDR_FG,DEF_FG,'',BUY_FG,GLD_FG,DEF_FG];
-      totRow.forEach((v,c)=> setCell(r,c,v, cellStyle(true,totFg[c],HDR_BG,totFmt[c])));
+      rows.push([
+        q('TOTALES'),
+        num(lp.reduce((s,p)=>s+p.usd,0)), '',
+        btc(lp.reduce((s,p)=>s+p.btc,0)),
+        num(lp.reduce((s,p)=>s+p.buyFee,0)),
+        num(lp.reduce((s,p)=>s+p.totalCost,0))
+      ].join(SEP));
     }
-
-    ws['!ref'] = XLSX.utils.encode_range(range);
-    ws['!cols'] = [18,18,18,18,18,18,16,14].map(w=>({wch:w}));
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    rows.push('');
+    rows.push('');
   });
 
-  if (wb.SheetNames.length===0) { alert('No se encontraron datos para exportar.'); return; }
-
-  // Hoja resumen global si hay más de un grupo
   if (checked.length > 1) {
-    const ws2 = {};
-    const range2 = {s:{r:0,c:0},e:{r:0,c:0}};
-    let r2 = 0;
-    const setCell2 = (row,col,v,style)=>{
-      const addr=XLSX.utils.encode_cell({r:row,c:col});
-      ws2[addr]={v,s:style};
-      if(row>range2.e.r)range2.e.r=row;
-      if(col>range2.e.c)range2.e.c=col;
-    };
-    const hdr=['RESUMEN GLOBAL','','','','','',''];
-    hdr.forEach((v,c)=>setCell2(r2,c,v,cellStyle(true,HDR_FG,HDR_BG))); r2++;
-    const cols=['Fecha','BTC','P.M. Compra','P. Venta','Coste Base','Ing. Netos','Ganancia','Rentabilidad'];
-    cols.forEach((v,c)=>setCell2(r2,c,v,cellStyle(true,HDR_FG,HDR_BG))); r2++;
-    let totalPnl=0;
-    checked.forEach(chk=>{
-      const s=sales.find(x=>x.id===parseInt(chk.dataset.id));
-      if(!s)return;
-      totalPnl+=s.pnl;
-      const col2=s.pnl>=0?GRN_FG:RED_FG;
-      const row=[s.date,s.btc,s.avgBuyPrice,s.sellPrice,s.costBasis,s.net,s.pnl,s.pnlPct/100];
-      const fmts=['@',btcFmt,usdFmt,usdFmt,usdFmt,usdFmt,usdFmt,'0.00%'];
-      const fgs=[DEF_FG,BUY_FG,DEF_FG,DEF_FG,DEF_FG,DEF_FG,col2,col2];
-      row.forEach((v,c)=>setCell2(r2,c,v,cellStyle(false,fgs[c],r2%2===0?BG1:BG2,fmts[c])));
-      r2++;
+    rows.push(q('--- RESUMEN GLOBAL ---'));
+    rows.push('');
+    rows.push([
+      q('Fecha'), q('BTC'), q('Precio Medio Compra'), q('Precio Venta'),
+      q('Coste Base'), q('Ingresos Netos'), q('Ganancia'), q('Rentabilidad %')
+    ].join(SEP));
+    let totalPnl = 0;
+    checked.forEach(chk => {
+      const s = sales.find(x=>x.id===parseInt(chk.dataset.id));
+      if (!s) return;
+      totalPnl += s.pnl;
+      rows.push([
+        q(s.date), btc(s.btc), num(s.avgBuyPrice), num(s.sellPrice),
+        num(s.costBasis), num(s.net), num(s.pnl), num(s.pnlPct)
+      ].join(SEP));
     });
-    r2++;
-    const tColor=totalPnl>=0?GRN_FG:RED_FG;
-    const totals=['TOTAL','','','','','',totalPnl,''];
-    const tFmts=['@','','','','','',usdFmt,''];
-    const tFgs=[HDR_FG,'','','','','',tColor,''];
-    totals.forEach((v,c)=>{ if(v!=='')setCell2(r2,c,v,cellStyle(true,tFgs[c],HDR_BG,tFmts[c])); });
-    ws2['!ref']=XLSX.utils.encode_range(range2);
-    ws2['!cols']=[14,14,16,14,14,14,14,12].map(w=>({wch:w}));
-    XLSX.utils.book_append_sheet(wb,ws2,'Resumen Global');
+    rows.push([q('TOTAL'),'','','','','', num(totalPnl), ''].join(SEP));
   }
 
-  XLSX.writeFile(wb,'BTC_Inversiones_'+new Date().toLocaleDateString('es-ES').replace(/\//g,'-')+'.xlsx');
+  const csv      = rows.join('\r\n');
+  const filename = 'BTC_Inversiones_'+new Date().toLocaleDateString('es-ES').replace(/\//g,'-')+'.csv';
+  const blob     = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+
+  // Método 1: Web Share API
+  if (navigator.canShare) {
+    try {
+      const file = new File([blob], filename, {type:'text/csv'});
+      if (navigator.canShare({files:[file]})) {
+        navigator.share({files:[file], title:'BTC Inversiones'});
+        return;
+      }
+    } catch(e) {}
+  }
+
+  // Método 2: descarga directa
+  try {
+    const url = URL.createObjectURL(blob);
+    const a   = document.createElement('a');
+    a.href = url; a.download = filename; a.style.display='none';
+    document.body.appendChild(a); a.click();
+    setTimeout(()=>{ document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
+    return;
+  } catch(e) {}
+
+  // Método 3: data URI
+  try {
+    const a = document.createElement('a');
+    a.href = 'data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
+    a.download = filename; a.click();
+  } catch(e) {
+    alert('No se pudo descargar el archivo.');
+  }
 }
 
 // ── Render ────────────────────────────────────────────────────────────────────
